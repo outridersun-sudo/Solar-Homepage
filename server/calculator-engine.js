@@ -829,6 +829,15 @@ function calculate(body) {
   for (const inverter of INVERTERS) designs[inverter.model] = preliminaryDesign(inverter, input.module, input);
   input.eligibleModels = INVERTERS.filter(inv => designs[inv.model].eligible).map(inv => inv.model);
   const {plans, allocations, selection} = selectStringPlans(input, designs);
+  // Keep the selected string configurations together when assigning MPPT numbers.
+  for (const allocation of new Set(Object.values(allocations))) {
+    for (const unit of allocation.units) {
+      unit.mppts.sort((a, b) => b.series - a.series);
+      unit.mppts.forEach((mppt, index) => {
+        mppt.mppt = index + 1;
+      });
+    }
+  }
   // DP 복원용 내부 배열은 클라이언트에 보내지 않습니다.
   const visibleDesigns = Object.fromEntries(Object.entries(designs).map(([key, d]) => {
     const {pattern, options, ...visible} = d;
