@@ -9,12 +9,15 @@ function normalizeInput(body) {
   const x = {};
   const ranges = {acKW:[1,10000],moduleCount:[1,100000],series:[1,100],pmax:[1,1500],voc:[1,200],vmp:[1,200],imp:[0.01,100],isc:[0.01,100],maxSeriesFuse:[0.1,200],maxSystemV:[100,1500]};
   for (const [key,[min,max]] of Object.entries(ranges)) {
+    const optional = key === 'moduleCount' || key === 'series';
+    if (optional && (body[key] == null || body[key] === 0 || (typeof body[key] === 'string' && /^(?:0)?$/.test(body[key].trim())))) continue;
     const value = body[key] === undefined ? DEFAULTS[key] : body[key];
     if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) throw Error(`${key}: ${min}~${max} 범위의 숫자를 입력하세요.`);
     x[key] = value;
   }
-  if (!Number.isInteger(x.moduleCount) || !Number.isInteger(x.series)) throw Error('모듈·직렬 수량은 정수로 입력하세요.');
+  if ([x.moduleCount,x.series].some(n=>n!==undefined && !Number.isInteger(n))) throw Error('모듈·직렬 수량은 정수로 입력하세요.');
   if (x.vmp >= x.voc || x.imp > x.isc) throw Error('Vmp < Voc, Imp ≤ Isc 조건을 확인하세요.');
+  if (x.moduleCount === undefined || x.series === undefined) return x;
   // Never silently discard modules or change the existing series count.
   if (x.moduleCount % x.series) throw Error(`전체 ${x.moduleCount}장은 기존 ${x.series}직렬로 나누어지지 않습니다. 나머지 ${x.moduleCount % x.series}장 — 기존 결선 수량을 확인하세요.`);
   x.strings = x.moduleCount / x.series;
@@ -58,7 +61,7 @@ function reviewInverter(inv,x,v) {
 }
 // Each existing string remains intact. Feasibility is count <= strings <= sum(capacities).
 // Pareto states retain minimum unit count and maximum string capacity at each AC sum.
-function compositions(models,strings,maxAC) {
+function compositions(models,strings,maxAC,capacityOnly=false) {
   const limit=Math.floor(maxAC/2+EPS),states=Array.from({length:limit+1},()=>[]);
   states[0]=[{count:0,cap:0,counts:models.map(()=>0)}];
   let work=0;
@@ -78,6 +81,7 @@ function compositions(models,strings,maxAC) {
     let maxCap=-1;
     for(const c of candidates) if(c.cap>maxCap) {states[ac].push(c);maxCap=c.cap;}
   }
+  if(capacityOnly)return states.flatMap((list,ac)=>list.map(s=>({acKW:ac*2,cap:s.cap,count:s.count})));
   return states.flatMap((list,ac)=>list.filter(s=>s.cap>=strings).map(s=>({acKW:ac*2,counts:s.counts,count:s.count})));
 }
 function allocate(candidate,reviews,x,v) {
@@ -97,7 +101,63 @@ function allocate(candidate,reviews,x,v) {
   });
 }
 function calculate(body) {
-  const input=normalizeInput(body),values=designValues(input);
+  const input=normalizeInput(body);
+  if (input.moduleCount !== undefined && input.series !== undefined) return calculateResolved(input);
+
+  const countEstimated=input.moduleCount === undefined;
+  const seriesEstimated=input.series === undefined;
+  const targetCount=Math.floor(input.acKW*1000/input.pmax+EPS);
+  const seriesOptions=seriesEstimated
+    ? Array.from({length:100},(_,i)=>i+1).sort((a,b)=>Math.abs(a-DEFAULTS.series)-Math.abs(b-DEFAULTS.series))
+    : [input.series];
+  const candidates=[];
+  for(const series of seriesOptions) {
+    const moduleCount=countEstimated?Math.floor(targetCount/series)*series:input.moduleCount;
+    if(moduleCount<1 || moduleCount>100000 || moduleCount%series || moduleCount/series>20000)continue;
+    const resolved={...input,moduleCount,series,strings:moduleCount/series};
+    const values=designValues(resolved);
+    const possible=INVERTERS.some(inv=>reviewInverter(inv,resolved,values).eligible);
+    candidates.push({resolved,possible});
+  }
+  candidates.sort((a,b)=>b.possible-a.possible || b.resolved.moduleCount-a.resolved.moduleCount);
+  let result;
+  for(const {resolved,possible} of candidates) {
+    let evaluated=calculateResolved(resolved);
+    if(countEstimated && possible && !evaluated.plans.length) {
+      const reviews=evaluated.reviews.filter(r=>r.eligible);
+      const capacities=compositions(reviews,resolved.strings,resolved.acKW,true);
+      const strings=capacities.reduce((best,c)=>{
+        const fit=Math.min(c.cap,Math.floor((c.acKW+EPS)/evaluated.values.stringKW));
+        return fit>=c.count?Math.max(best,fit):best;
+      },0);
+      if(strings>0)evaluated=calculateResolved({...resolved,strings,moduleCount:strings*resolved.series});
+    }
+    result ??= evaluated;
+    if(evaluated.plans.length){result=evaluated;break;}
+    if(!possible || (input.moduleCount!==undefined && evaluated.values.dcKW>input.acKW+EPS))break;
+  }
+  if(!result)throw Error('입력 조건에서 정수 스트링 구성을 만들 수 없습니다. 모듈 수량과 직렬 수량을 확인하세요.');
+
+  const label='AC/DC = 1.00을 가정한 예상 구성';
+  const {moduleCount,series}=result.input;
+  const basis=countEstimated
+    ? `AC 용량과 Pmax로 수량 산정 · ${targetCount}장 기준, ${series}직렬의 완전한 스트링으로 ${moduleCount}장 적용`
+    : '입력한 전체 모듈 수량으로 DC 용량 계산 · AC/DC 1.00은 참고 기준';
+  const unallocatedModules=countEstimated?targetCount-moduleCount:0;
+  result.estimate={countEstimated,seriesEstimated,unallocatedModules,message:`${label} · ${countEstimated?'예상':'입력'} ${moduleCount}장 / ${seriesEstimated?'예상':'입력'} ${series}직렬 · ${basis}${countEstimated?` · 예상 전체 ${targetCount}장 / 미배치 모듈 ${unallocatedModules}장`:''}`};
+  result.selectionPolicy=result.selectionPolicy.replace('기존 직렬·전체 모듈 유지','입력·예상 수량 기준 배분');
+  result.assumptions.unshift(result.estimate.message);
+  for(const plan of result.plans)plan.reasons[0]=`${countEstimated||seriesEstimated?'예상 구성':'구성'} ${series}직렬 × ${result.input.strings}스트링 = ${moduleCount}장 전량 배분`;
+  if(countEstimated) {
+    for(const plan of result.plans) {
+      plan.unallocatedModules=unallocatedModules;
+      if(unallocatedModules)plan.reasons[0]=`예상 전체 ${targetCount}장 중 ${series}직렬 × ${result.input.strings}스트링 = ${moduleCount}장 배치 · 미배치 모듈 ${unallocatedModules}장`;
+    }
+  }
+  return result;
+}
+function calculateResolved(input) {
+  const values=designValues(input);
   const reviews=INVERTERS.map(inv=>reviewInverter(inv,input,values));
   const eligible=reviews.filter(r=>r.eligible);
   const solutions=compositions(eligible,input.strings,input.acKW).filter(c=>c.acKW+EPS>=values.dcKW);

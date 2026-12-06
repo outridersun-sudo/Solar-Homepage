@@ -12,7 +12,7 @@
       :'전체 모듈·직렬 수량을 입력하면 병렬 스트링 수를 자동 계산합니다.';
   }
   function clearResult(){
-    result=null;activePlan=null;$('quoteBtn').disabled=true;$('diagram').hidden=true;$('diagramEmpty').hidden=false;
+    result=null;activePlan=null;$('estimateNotice').hidden=true;$('quoteBtn').disabled=true;$('diagram').hidden=true;$('diagramEmpty').hidden=false;
     $('diagramEmpty').textContent='변경된 입력으로 자동 선정을 실행해 주세요.';
     $('inverterSelect').disabled=true;$('inverterSelect').replaceChildren(node('option','계산 후 선택'));
     $('candidates').replaceChildren();$('metrics').replaceChildren();
@@ -53,17 +53,20 @@
   function renderVerification(){
     const plan=selectedPlan();if(!plan)return;
     const badges=node('div');
-    for(const text of ['모듈 전량 배분','직렬 유지','전압·MPPT 전류 범위'])badges.append(node('span',text+' 충족','badge'));
+    for(const text of [...(plan.unallocatedModules?[]:['모듈 전량 배분']),result.estimate?.seriesEstimated?'예상 직렬 기준':'직렬 유지','전압·MPPT 전류 범위'])badges.append(node('span',text+' 충족','badge'));
     badges.append(node('span',`실제 AC/DC ${number(plan.ratio)}`,'badge warning'),node('span','퓨즈·제조사 승인 확인 필요','badge warning'));
+    if(plan.unallocatedModules)badges.append(node('span',`미배치 모듈 ${plan.unallocatedModules}장`,'badge warning'));
     const ul=node('ul');for(const text of result.assumptions)ul.append(node('li',text));
     $('verification').replaceChildren(badges,ul);
   }
   function renderResults(){
     const {input,values,plans,reviews}=result;
     $('selectionPolicy').textContent=result.selectionPolicy;
+    $('estimateNotice').hidden=!result.estimate;
+    $('estimateNotice').textContent=result.estimate?.message||'';
     const metric=(label,value)=>{const n=node('div',undefined,'metric');n.append(node('span',label),node('strong',value));return n;};
     $('metrics').replaceChildren(metric('전체 모듈 DC 용량',`${number(values.dcKW)} kWp`),metric('전체 병렬 스트링',`${number(values.strings)} 개`),metric('STC Voc / 스트링',`${number(values.vocMax)} V`),metric('STC Vmp / 스트링',`${number(values.vmpMin)} V`),metric('STC Imp / 1스트링',`${number(values.imp)} A`),metric('STC Isc / 1스트링',`${number(values.isc)} A`),metric('기존 AC 용량',`${number(input.acKW)} kW`),metric('계산 기준','STC · 온도 검토 제외'));
-    $('resultSummary').textContent=plans.length?`${plans.length}개 조건부 검토안. 기존 직렬 유지·전량 배분 및 용량 조건을 만족하는 범위에서 DC·AC 용량 차이가 작은 순으로 표시합니다. 퓨즈 대체가 필요한 구성은 제조사 승인 전 사용 가능한 선정안이 아닙니다.`:'현재 입력 조건으로 전량 배분 가능한 구성이 없습니다. 아래 모델별 미선정 원인을 확인하세요.';
+    $('resultSummary').textContent=plans.length?`${plans.length}개 조건부 검토안. ${result.estimate?'입력·예상 결선 기준':'기존 직렬 유지'}·${result.estimate?.unallocatedModules?'배치 가능한 스트링과':'전량 배분 및'} 용량 조건을 만족하는 범위에서 DC·AC 용량 차이가 작은 순으로 표시합니다. 퓨즈 대체가 필요한 구성은 제조사 승인 전 사용 가능한 선정안이 아닙니다.`:'현재 입력 조건으로 전량 배분 가능한 구성이 없습니다. 아래 모델별 미선정 원인을 확인하세요.';
     $('candidates').replaceChildren(...plans.map((p,index)=>{
       const card=node('article',undefined,'candidate');card.dataset.id=p.id;
       card.append(node('span',`${index===0?'우선 검토안':'비교안'} · ${p.alternativeFuse?'대체 퓨즈 승인 전제':'조건부 적합'}`,'badge warning'),node('h3',p.rows.map(r=>`${r.kw}kW × ${r.count}대`).join(' + ')),node('div',p.rows.map(r=>r.model).join(' / '),'model-line'));
@@ -112,10 +115,11 @@
     }
     return [
       '[리파워링 인버터 교체 견적 요청]',
-      `기존 발전소 AC ${number(x.acKW)}kW / 기존 모듈 ${number(x.pmax)}W × ${x.moduleCount}장 = ${number(v.dcKW)}kWp / ${x.series}직렬 × ${v.strings}스트링`,
+      ...(result.estimate?[result.estimate.message]:[]),
+      `기존 발전소 AC ${number(x.acKW)}kW / ${result.estimate?.countEstimated?'예상 모듈':'기존 모듈'} ${number(x.pmax)}W × ${x.moduleCount}장 = ${number(v.dcKW)}kWp / ${x.series}직렬 × ${v.strings}스트링`,
       `모듈 Voc ${number(x.voc)}V, Vmp ${number(x.vmp)}V, Imp ${number(x.imp)}A, Isc ${number(x.isc)}A, Max Series Fuse ${number(x.maxSeriesFuse)}A`,
       `교체 검토: ${plan.rows.map(r=>`${r.model} (${r.kw}kW) × ${r.count}대`).join(' + ')}`,
-      `선정 AC 합계 ${number(plan.acKW)}kW / 실제 AC/DC ${number(plan.ratio)} / 기존 모듈 ${plan.allocatedModules}장 전량 배분`,
+      `선정 AC 합계 ${number(plan.acKW)}kW / 실제 AC/DC ${number(plan.ratio)} / 모듈 ${plan.allocatedModules}장 배치${plan.unallocatedModules?` / 미배치 모듈 ${plan.unallocatedModules}장`:''}`,
       ...[...groups.values()].map(({unit:u,pattern,count})=>`${u.model} ${count}대: 각 ${u.modules}장·${u.strings}스트링·DC ${number(u.dcKW)}kWp / ${pattern}`),
       `STC 스트링 Voc ${number(v.vocMax)}V / Vmp ${number(v.vmpMin)}V`,
       '온도계수·현장 최저기온·설계 모듈 최고온도 검토 제외. 목표 AC/DC 설정 없음.',
@@ -141,11 +145,11 @@
     const timer=setTimeout(()=>controller.abort(),35000);$('runBtn').disabled=true;$('resultArea').setAttribute('aria-busy','true');message('실제 인버터 사양으로 조합과 MPPT 배분을 검토하고 있습니다.');
     try{
       if(!catalogReady)await loadCatalog(controller.signal);
-      const input=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,Number(v)]));
+      const input=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!=='' || !['moduleCount','series'].includes(k)).map(([k,v])=>[k,Number(v)]));
       const response=await fetch('/api/repowering/calculate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal:controller.signal});
       const data=await response.json();if(!response.ok)throw Error(data.message||'계산에 실패했습니다.');if(sequence!==revision)return;
       if(data.modelCatalogVersion!==1)throw Error('리파워링 서버 파일을 적용하고 Node.js 서버를 재시작해 주세요.');
-      result=data;renderResults();message(`검토 완료 · ${data.plans.length}개 조건부 검토안 · 기존 모듈 ${data.input.moduleCount}장 / ${data.input.series}직렬 유지`);
+      result=data;renderResults();message(`검토 완료 · ${data.plans.length}개 조건부 검토안 · ${data.estimate?'예상 구성 · ':''}모듈 ${data.input.moduleCount}장 / ${data.input.series}직렬`);
     }catch(e){if(sequence!==revision)return;clearResult();$('resultSummary').textContent='계산 결과가 없습니다. 입력 또는 서버 연결을 확인하세요.';message(e.name==='AbortError'?'계산 시간이 초과되었습니다. 조건을 확인하고 다시 실행하세요.':e.message,true);}
     finally{clearTimeout(timer);if(sequence===revision){$('runBtn').disabled=false;$('resultArea').setAttribute('aria-busy','false');}}
   });
