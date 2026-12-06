@@ -18,9 +18,8 @@ function normalizeInput(body) {
   if ([x.moduleCount,x.series].some(n=>n!==undefined && !Number.isInteger(n))) throw Error('모듈·직렬 수량은 정수로 입력하세요.');
   if (x.vmp >= x.voc || x.imp > x.isc) throw Error('Vmp < Voc, Imp ≤ Isc 조건을 확인하세요.');
   if (x.moduleCount === undefined || x.series === undefined) return x;
-  // Never silently discard modules or change the existing series count.
-  if (x.moduleCount % x.series) throw Error(`전체 ${x.moduleCount}장은 기존 ${x.series}직렬로 나누어지지 않습니다. 나머지 ${x.moduleCount % x.series}장 — 기존 결선 수량을 확인하세요.`);
-  x.strings = x.moduleCount / x.series;
+  x.strings = Math.floor(x.moduleCount / x.series);
+  if (!x.strings) throw Error('전체 모듈 수량이 기존 직렬 수량보다 적어 스트링을 구성할 수 없습니다.');
   if (x.strings > 20000) throw Error('전체 스트링 수는 20,000개 이하로 입력하세요.');
   return x;
 }
@@ -102,7 +101,21 @@ function allocate(candidate,reviews,x,v) {
 }
 function calculate(body) {
   const input=normalizeInput(body);
-  if (input.moduleCount !== undefined && input.series !== undefined) return calculateResolved(input);
+  if (input.moduleCount !== undefined && input.series !== undefined) {
+    const allocated = input.strings * input.series;
+    const remaining = input.moduleCount - allocated;
+    if (!remaining) return calculateResolved(input);
+    const result = calculateResolved({...input,moduleCount:allocated});
+    result.moduleBalance={total:input.moduleCount,allocated,unallocated:remaining};
+    const notice=`입력 ${input.moduleCount}장 중 ${allocated}장 계산 · 미배치 모듈 ${remaining}장`;
+    result.assumptions.unshift(notice);
+    result.selectionPolicy=result.selectionPolicy.replace('기존 직렬·전체 모듈 유지','기존 직렬 유지·완전한 스트링 배치');
+    for(const plan of result.plans) {
+      plan.unallocatedModules=remaining;
+      plan.reasons[0]=notice+` · ${input.series}직렬 × ${input.strings}스트링`;
+    }
+    return result;
+  }
 
   const countEstimated=input.moduleCount === undefined;
   const seriesEstimated=input.series === undefined;

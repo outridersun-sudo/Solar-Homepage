@@ -8,7 +8,7 @@
   function stringSummary(){
     const count=Number($('moduleCount').value),series=Number($('series').value);
     $('stringSummary').textContent=Number.isInteger(count)&&count>0&&Number.isInteger(series)&&series>0
-      ?count%series?`전체 ${number(count)}장 ÷ ${series}직렬: 나머지 ${count%series}장. 결선 수량을 확인하세요.`:`전체 병렬 스트링: ${number(count)}장 ÷ ${series}직렬 = ${number(count/series)}개`
+      ?count%series?`전체 ${number(count)}장 ÷ ${series}직렬: ${Math.floor(count/series)}스트링 / 미배치 모듈 ${count%series}장.`:`전체 병렬 스트링: ${number(count)}장 ÷ ${series}직렬 = ${number(count/series)}개`
       :'전체 모듈·직렬 수량을 입력하면 병렬 스트링 수를 자동 계산합니다.';
   }
   function clearResult(){
@@ -62,11 +62,12 @@
   function renderResults(){
     const {input,values,plans,reviews}=result;
     $('selectionPolicy').textContent=result.selectionPolicy;
-    $('estimateNotice').hidden=!result.estimate;
-    $('estimateNotice').textContent=result.estimate?.message||'';
+    const balance=result.moduleBalance;
+    $('estimateNotice').hidden=!result.estimate&&!balance;
+    $('estimateNotice').textContent=result.estimate?.message||(balance?`입력 ${balance.total}장 · 계산 대상 ${balance.allocated}장 · 미배치 모듈 ${balance.unallocated}장`:'');
     const metric=(label,value)=>{const n=node('div',undefined,'metric');n.append(node('span',label),node('strong',value));return n;};
     $('metrics').replaceChildren(metric('전체 모듈 DC 용량',`${number(values.dcKW)} kWp`),metric('전체 병렬 스트링',`${number(values.strings)} 개`),metric('STC Voc / 스트링',`${number(values.vocMax)} V`),metric('STC Vmp / 스트링',`${number(values.vmpMin)} V`),metric('STC Imp / 1스트링',`${number(values.imp)} A`),metric('STC Isc / 1스트링',`${number(values.isc)} A`),metric('기존 AC 용량',`${number(input.acKW)} kW`),metric('계산 기준','STC · 온도 검토 제외'));
-    $('resultSummary').textContent=plans.length?`${plans.length}개 조건부 검토안. ${result.estimate?'입력·예상 결선 기준':'기존 직렬 유지'}·${result.estimate?.unallocatedModules?'배치 가능한 스트링과':'전량 배분 및'} 용량 조건을 만족하는 범위에서 DC·AC 용량 차이가 작은 순으로 표시합니다. 퓨즈 대체가 필요한 구성은 제조사 승인 전 사용 가능한 선정안이 아닙니다.`:'현재 입력 조건으로 전량 배분 가능한 구성이 없습니다. 아래 모델별 미선정 원인을 확인하세요.';
+    $('resultSummary').textContent=plans.length?`${plans.length}개 조건부 검토안. ${result.estimate?'입력·예상 결선 기준':'기존 직렬 유지'}·${(result.estimate?.unallocatedModules||balance?.unallocated)?'배치 가능한 스트링과':'전량 배분 및'} 용량 조건을 만족하는 범위에서 DC·AC 용량 차이가 작은 순으로 표시합니다. 퓨즈 대체가 필요한 구성은 제조사 승인 전 사용 가능한 선정안이 아닙니다.`:'현재 입력 조건으로 전량 배분 가능한 구성이 없습니다. 아래 모델별 미선정 원인을 확인하세요.';
     $('candidates').replaceChildren(...plans.map((p,index)=>{
       const card=node('article',undefined,'candidate');card.dataset.id=p.id;
       card.append(node('span',`${index===0?'우선 검토안':'비교안'} · ${p.alternativeFuse?'대체 퓨즈 승인 전제':'조건부 적합'}`,'badge warning'),node('h3',p.rows.map(r=>`${r.kw}kW × ${r.count}대`).join(' + ')),node('div',p.rows.map(r=>r.model).join(' / '),'model-line'));
