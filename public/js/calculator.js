@@ -516,10 +516,10 @@ function renderComparison() {
 function applyDesignMode() {
   const documentMode = $('designMode').value === 'document';
   for (const [id,value] of Object.entries({minTemperature:-20,maxCellTemperature:40,rearIrradiance:13.5,
-    vocMargin:documentMode?0:5,iscFactor:1.25})) $(id).value=value;
+    vocMargin:documentMode?0:5,iscFactor:1})) $(id).value=value;
   setText('profileNote', documentMode
-    ? '자료 재현 비교: −20~40℃, 후면 13.5%(BNPI), 저온 Voc는 STC 사양, 추가 여유 0%. 단락전류 계수는 1.25를 유지합니다. 이후 입력값을 바꾸면 변경 조건으로 계산합니다.'
-    : '기본 예비 설계: −20~40℃, 후면 13.5%(BNPI), Voc 여유 5%, 단락전류 계수 1.25. 실제 현장 조건은 별도 확인하세요.');
+    ? '자료 재현 비교: −20~40℃, 후면 13.5%(BNPI), 저온 Voc는 STC 사양, 추가 여유 0%. 단락전류 계수는 1로 유지합니다. 이후 입력값을 바꾸면 변경 조건으로 계산합니다.'
+    : '기본 예비 설계: −20~40℃, 후면 13.5%(BNPI), Voc 여유 5%, 단락전류 계수 1. 실제 현장 조건은 별도 확인하세요.');
   const module = selectedModule();
   if (module) $('vmpCoefficient').value = module.betaVoc;
   if(fixedRear(module))setText('profileNote',rearSummary({module})+' / 셀온도 -20~40℃, 선택한 Voc 여유 및 단락전류 계수 적용');
